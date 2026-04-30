@@ -1,78 +1,90 @@
-﻿using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-
-namespace AIMeetingProcessor.Worker.Services;
+﻿namespace AIMeetingProcessor.Worker.Services;
 
 /// <summary>
-/// Background service that monitors a folder for new MP4 files and processes them.
+/// Background service responsible for monitoring a folder for new MP4 files,
+/// ensuring they are ready for processing, and delegating them to the processing pipeline.
 /// </summary>
 public partial class FileWatcherService : BackgroundService
 {
     private readonly ILogger<FileWatcherService> _logger;
     private readonly string _uploadFolder;
+    private readonly string _processingFolder;
+
+    /// <summary>
+    /// Maintains a list of files that have already been picked for processing
+    /// to prevent duplicate execution within the same service lifecycle.
+    /// </summary>
     private readonly HashSet<string> _processedFiles = new();
 
+    /// <summary>
+    /// Constructor
+    /// </summary>
+    /// <param name="logger"></param>
     public FileWatcherService(ILogger<FileWatcherService> logger)
     {
         _logger = logger;
 
-        // Define the upload folder path
-        _uploadFolder = Path.Combine(
-            Directory.GetCurrentDirectory(),
-            "Assets",
-            "Recordings"
-        );
+        _uploadFolder = Path.Combine(Directory.GetCurrentDirectory(), "Assets", "Recordings");
+        _processingFolder = Path.Combine(Directory.GetCurrentDirectory(), "Assets", "Processing");
 
-        // Ensure folder exists
-        if (!Directory.Exists(_uploadFolder))
-        {
-            Directory.CreateDirectory(_uploadFolder);
-            LogUploadFolderCreated(_uploadFolder);
-        }
+        Directory.CreateDirectory(_uploadFolder);
+        Directory.CreateDirectory(_processingFolder);
     }
 
+    /// <summary>
+    /// Triggered when the service starts.
+    /// </summary>
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         LogServiceStarting();
         return base.StartAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Main execution loop. Periodically scans the upload folder
+    /// for new MP4 files and processes them.
+    /// </summary>
+    /// <param name="stoppingToken">Token to signal service shutdown.</param>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await ScanForMp4FilesAsync();
+                ScanForMp4Files();
             }
             catch (Exception ex)
             {
                 LogScanError(ex);
             }
 
-            // Check for new files every 5 seconds
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
         }
 
         LogServiceStopped();
     }
 
+    /// <summary>
+    /// Triggered when the service is stopping.
+    /// </summary>
     public override Task StopAsync(CancellationToken cancellationToken)
     {
         LogServiceStopping();
         return base.StopAsync(cancellationToken);
     }
 
-    private async Task ScanForMp4FilesAsync()
+    /// <summary>
+    /// Scans the upload directory for MP4 files and initiates processing
+    /// for newly detected files.
+    /// </summary>
+    private void ScanForMp4Files()
     {
         LogWatchingFolder(_uploadFolder);
 
-        // Get all .mp4 files in the upload folder
         var mp4Files = Directory
             .GetFiles(_uploadFolder, "*.mp4", SearchOption.TopDirectoryOnly)
             .ToList();
 
-        // Process newly detected files
         foreach (var file in mp4Files)
         {
             if (_processedFiles.Contains(file))
@@ -80,16 +92,31 @@ public partial class FileWatcherService : BackgroundService
 
             _processedFiles.Add(file);
 
-            var fileName = Path.GetFileName(file);
-            var fileSize = new FileInfo(file).Length;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var fileName = Path.GetFileName(file);
 
-            LogMp4Detected(fileName, fileSize);
+                    await WaitForFileReadyAsync(file);
 
-            // TODO: Add your processing logic here
-            // Example: await ProcessVideoAsync(file);
+                    var destinationPath = Path.Combine(_processingFolder, fileName);
+
+                    File.Move(file, destinationPath);
+
+                    var fileSize = new FileInfo(destinationPath).Length;
+
+                    LogMp4Detected(fileName, fileSize);
+
+                    await ProcessVideoAsync(destinationPath);
+                }
+                catch (Exception ex)
+                {
+                    LogScanError(ex);
+                }
+            });
         }
 
-        // Clean up processed files that no longer exist
         var existingFiles = mp4Files.ToHashSet();
         var removedFiles = _processedFiles.Where(f => !existingFiles.Contains(f)).ToList();
 
@@ -98,6 +125,43 @@ public partial class FileWatcherService : BackgroundService
             _processedFiles.Remove(file);
             LogFileRemoved(Path.GetFileName(file));
         }
+    }
+
+    /// <summary>
+    /// Waits until the specified file is no longer locked and is safe to read.
+    /// This ensures the file has been completely written before processing.
+    /// </summary>
+    /// <param name="filePath">Path of the file to check.</param>
+    private async Task WaitForFileReadyAsync(string filePath)
+    {
+        while (true)
+        {
+            try
+            {
+                using var stream = File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.None);
+                break;
+            }
+            catch
+            {
+                await Task.Delay(1000);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Handles the processing of a video file.
+    /// This method serves as the entry point for future pipeline steps
+    /// such as audio extraction and transcription.
+    /// </summary>
+    /// <param name="filePath">Path of the video file to process.</param>
+    private async Task ProcessVideoAsync(string filePath)
+    {
+        _logger.LogInformation("Processing started for {File}", filePath);
+
+        // Placeholder for next phase (FFmpeg integration)
+        await Task.Delay(1000);
+
+        _logger.LogInformation("Processing completed for {File}", filePath);
     }
 
     #region Logging
@@ -127,12 +191,6 @@ public partial class FileWatcherService : BackgroundService
     private partial void LogWatchingFolder(string uploadFolder);
 
     [LoggerMessage(
-        EventId = 1005,
-        Level = LogLevel.Information,
-        Message = "Created upload folder: {UploadFolder}")]
-    private partial void LogUploadFolderCreated(string uploadFolder);
-
-    [LoggerMessage(
         EventId = 1006,
         Level = LogLevel.Information,
         Message = "New MP4 detected: {FileName} ({FileSizeBytes} bytes)")]
@@ -147,7 +205,7 @@ public partial class FileWatcherService : BackgroundService
     [LoggerMessage(
         EventId = 1008,
         Level = LogLevel.Error,
-        Message = "Error while scanning folder for MP4 files")]
+        Message = "Error while scanning or processing files")]
     private partial void LogScanError(Exception ex);
 
     #endregion
