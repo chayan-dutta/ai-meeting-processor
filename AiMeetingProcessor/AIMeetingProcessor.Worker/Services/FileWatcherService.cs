@@ -1,4 +1,6 @@
-﻿namespace AIMeetingProcessor.Worker.Services;
+﻿using System.Diagnostics;
+
+namespace AIMeetingProcessor.Worker.Services;
 
 /// <summary>
 /// Background service responsible for monitoring a folder for new MP4 files,
@@ -132,7 +134,7 @@ public partial class FileWatcherService : BackgroundService
     /// This ensures the file has been completely written before processing.
     /// </summary>
     /// <param name="filePath">Path of the file to check.</param>
-    private async Task WaitForFileReadyAsync(string filePath)
+    private static async Task WaitForFileReadyAsync(string filePath)
     {
         while (true)
         {
@@ -156,12 +158,213 @@ public partial class FileWatcherService : BackgroundService
     /// <param name="filePath">Path of the video file to process.</param>
     private async Task ProcessVideoAsync(string filePath)
     {
-        _logger.LogInformation("Processing started for {File}", filePath);
+        var fileName = Path.GetFileName(filePath);
 
-        // Placeholder for next phase (FFmpeg integration)
-        await Task.Delay(1000);
+        _logger.LogInformation("Processing started for {FileName}", fileName);
 
-        _logger.LogInformation("Processing completed for {File}", filePath);
+        try
+        {
+            if (!File.Exists(filePath))
+            {
+                _logger.LogWarning("File not found: {FileName}", fileName);
+                return;
+            }
+
+            var fileInfo = new FileInfo(filePath);
+
+            _logger.LogInformation(
+                "File details -> Name: {FileName}, Size: {Size} bytes, Created: {Created}",
+                fileInfo.Name,
+                fileInfo.Length,
+                fileInfo.CreationTimeUtc);
+
+            var fileNameWithoutExt = Path.GetFileNameWithoutExtension(filePath);
+
+            var audioPath = Path.Combine(_processingFolder, $"{fileNameWithoutExt}.wav");
+            var transcriptPath = Path.Combine(_processingFolder, $"{fileNameWithoutExt}.txt");
+            var summaryPath = Path.Combine(_processingFolder, $"{fileNameWithoutExt}_summary.txt");
+
+            // Step 1: Audio extraction
+            await ExtractAudioAsync(filePath, audioPath);
+
+            // Step 2: Transcription
+            var transcript = await TranscribeAsync(audioPath);
+            await File.WriteAllTextAsync(transcriptPath, transcript);
+
+            // Step 3: Summarization (NEW)
+            var summary = await SummarizeAsync(transcript);
+            await File.WriteAllTextAsync(summaryPath, summary);
+
+            _logger.LogInformation("Processing completed for {FileName}", fileName);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Processing failed for {FileName}", fileName);
+        }
+    }
+
+    private async Task ExtractAudioAsync(string inputPath, string outputPath)
+    {
+        var fileName = Path.GetFileName(inputPath);
+
+        _logger.LogInformation("Audio extraction started for {FileName}", fileName);
+
+        try
+        {
+            var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = "ffmpeg",
+                    Arguments = $"-i \"{inputPath}\" -vn -acodec pcm_s16le -ar 16000 -ac 1 \"{outputPath}\" -y",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+
+            process.Start();
+
+            var stdError = await process.StandardError.ReadToEndAsync();
+
+            await process.WaitForExitAsync();
+
+            if (process.ExitCode != 0)
+            {
+                _logger.LogError(
+                    "FFmpeg failed for {FileName}. Error: {Error}",
+                    fileName,
+                    stdError);
+
+                throw new Exception("Audio extraction failed");
+            }
+
+            _logger.LogInformation(
+                "Audio extracted successfully for {FileName} -> {Output}",
+                fileName,
+                outputPath);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error during audio extraction for {FileName}", fileName);
+            throw;
+        }
+    }
+
+    private async Task<string> TranscribeAsync(string audioPath)
+    {
+        var fileName = Path.GetFileName(audioPath);
+
+        _logger.LogInformation("Transcription started for {FileName}", fileName);
+
+        try
+        {
+            var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = "whisper", // or full path if needed
+                    Arguments = $"\"{audioPath}\" --model small --output_format txt --language en",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+
+            process.Start();
+
+            var stdError = await process.StandardError.ReadToEndAsync();
+
+            await process.WaitForExitAsync();
+
+            if (process.ExitCode != 0)
+            {
+                _logger.LogError(
+                    "Whisper failed for {FileName}. Error: {Error}",
+                    fileName,
+                    stdError);
+
+                throw new Exception("Transcription failed");
+            }
+
+            // Whisper generates .txt automatically
+            var transcriptFile = Path.ChangeExtension(audioPath, ".txt");
+
+            if (!File.Exists(transcriptFile))
+            {
+                throw new Exception("Transcript file not generated");
+            }
+
+            var transcript = await File.ReadAllTextAsync(transcriptFile);
+
+            _logger.LogInformation("Transcription completed for {FileName}", fileName);
+
+            return transcript;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error during transcription for {FileName}", fileName);
+            throw;
+        }
+    }
+
+    private async Task<string> SummarizeAsync(string transcript)
+    {
+        _logger.LogInformation("Summarization started");
+
+        try
+        {
+            using var httpClient = new HttpClient
+            {
+                Timeout = TimeSpan.FromMinutes(5)
+            };
+
+            var request = new
+            {
+                model = "llama3", // make sure this model is pulled in Ollama
+                prompt = $@"
+You are an assistant that summarizes meeting transcripts.
+
+Provide:
+1. Key discussion points
+2. Decisions made
+3. Action items
+
+Transcript:
+{transcript}
+",
+                stream = false
+            };
+
+            var response = await httpClient.PostAsJsonAsync(
+                "http://localhost:11434/api/generate",
+                request);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var error = await response.Content.ReadAsStringAsync();
+                _logger.LogError("Ollama API failed: {Error}", error);
+                throw new Exception("Summarization failed");
+            }
+
+            var result = await response.Content.ReadFromJsonAsync<OllamaResponse>();
+
+            _logger.LogInformation("Summarization completed");
+
+            return result?.response ?? "No summary generated";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error during summarization");
+            throw;
+        }
+    }
+
+    private class OllamaResponse
+    {
+        public string response { get; set; } = string.Empty;
     }
 
     #region Logging
