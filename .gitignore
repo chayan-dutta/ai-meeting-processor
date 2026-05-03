@@ -53,3 +53,4 @@ CodeCoverage/
 TestResult.xml
 nunit-*.xml
 /AiMeetingProcessor/.vs
+/.vs/AI-Hackathon/v17
