@@ -12,6 +12,9 @@
 
   <ItemGroup>
     <Folder Include="Assets\Recordings\" />
+    <Folder Include="Infrastructure\Audio\" />
+    <Folder Include="Infrastructure\Summarization\" />
+    <Folder Include="Infrastructure\Transcription\" />
   </ItemGroup>
 
 </Project>
