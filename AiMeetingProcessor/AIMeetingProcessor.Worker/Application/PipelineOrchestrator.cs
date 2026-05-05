@@ -29,7 +29,6 @@ public partial class PipelineOrchestrator(
     {
         try
         {
-            // Method-level structured logging using source-generated logger methods.
             PipelineStarted(_logger, filePath, nameof(PipelineOrchestrator), nameof(ProcessAsync));
 
             var context = await _fileHandler.PrepareAsync(filePath);
@@ -46,12 +45,10 @@ public partial class PipelineOrchestrator(
         }
         catch (Exception ex)
         {
-            // Include exception when logging failures.
             PipelineFailed(_logger, ex, filePath, nameof(PipelineOrchestrator), nameof(ProcessAsync));
         }
     }
 
-    // Source-generated logger methods placed directly on the partial class (not in a separate nested class).
     [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Pipeline started for {File} in {Type}.{Method}")]
     private static partial void PipelineStarted(ILogger logger, string file, string type, string method);
 
