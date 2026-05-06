@@ -13,11 +13,11 @@ var builder = WebApplication.CreateBuilder(args);
 // Configuration Binding
 // -------------------------------------
 
-/*builder.Services.Configure<StoragePaths>(
+builder.Services.Configure<StoragePaths>(
     builder.Configuration.GetSection("StoragePaths"));
 
 builder.Services.Configure<TranscriptionOptions>(
-    builder.Configuration.GetSection("Transcription"));*/
+    builder.Configuration.GetSection("Transcription"));
 
 // -------------------------------------
 // Logging (default is fine for MVP)
@@ -53,14 +53,6 @@ builder.Services.AddSingleton<IPipelineOrchestrator, PipelineOrchestrator>();
 builder.Services.AddHostedService<FileWatcherService>();
 
 // -------------------------------------
-// Controllers (optional but ready)
-// -------------------------------------
-
-builder.Services.AddControllers();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
-
-// -------------------------------------
 // Build App
 // -------------------------------------
 
@@ -70,14 +62,6 @@ var app = builder.Build();
 // Middleware Pipeline
 // -------------------------------------
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
-
 app.UseHttpsRedirection();
-
-app.MapControllers();
 
 app.Run();
