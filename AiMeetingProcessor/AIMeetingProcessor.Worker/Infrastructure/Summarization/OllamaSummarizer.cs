@@ -1,4 +1,10 @@
-﻿using AIMeetingProcessor.Worker.Domain.Interfaces;
+﻿using System;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using AIMeetingProcessor.Worker.Domain.Interfaces;
 using AIMeetingProcessor.Worker.Domain.Models;
 
 namespace AIMeetingProcessor.Worker.Infrastructure.Summarization;
@@ -10,13 +16,22 @@ public partial class OllamaSummarizer : ISummarizer
 {
     private readonly HttpClient _httpClient;
     private readonly ILogger<OllamaSummarizer> _logger;
+    private readonly OllamaSettings _settings;
 
+    /// <summary>
+    /// Initializes a new instance of <see cref="OllamaSummarizer"/>.
+    /// </summary>
+    /// <param name="httpClient">HTTP client for API communication.</param>
+    /// <param name="logger">Logger for recording operations.</param>
+    /// <param name="options">Configured <see cref="OllamaSettings"/>.</param>
     public OllamaSummarizer(
         HttpClient httpClient,
-        ILogger<OllamaSummarizer> logger)
+        ILogger<OllamaSummarizer> logger,
+        IOptions<OllamaSettings> options)
     {
         _httpClient = httpClient;
         _logger = logger;
+        _settings = options.Value;
     }
 
     /// <summary>
@@ -28,25 +43,17 @@ public partial class OllamaSummarizer : ISummarizer
 
         try
         {
+            var prompt = string.Format(_settings.SummarizationPrompt, context.Transcript);
+
             var request = new
             {
-                model = "llama3",
-                prompt = $@"
-Summarize the following meeting transcript.
-
-Provide:
-1. Key points
-2. Decisions
-3. Action items
-
-Transcript:
-{context.Transcript}",
+                model = _settings.Model,
+                prompt = prompt,
                 stream = false
             };
 
-            var response = await _httpClient.PostAsJsonAsync(
-                "http://localhost:11434/api/generate",
-                request);
+            var apiUrl = $"{_settings.ApiEndpoint}/api/generate";
+            var response = await _httpClient.PostAsJsonAsync(apiUrl, request);
 
             if (!response.IsSuccessStatusCode)
             {
