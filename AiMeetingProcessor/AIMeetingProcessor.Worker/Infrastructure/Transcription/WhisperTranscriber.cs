@@ -7,7 +7,7 @@ using AIMeetingProcessor.Worker.Domain.Models;
 namespace AIMeetingProcessor.Worker.Infrastructure.Transcription;
 
 /// <summary>
-/// Provides transcription functionality using the Whisper CLI.
+/// Provides transcription functionality using the Whisper CLI and manages cleanup of source audio files.
 /// </summary>
 public partial class WhisperTranscriber : ITranscriber
 {
@@ -34,7 +34,8 @@ public partial class WhisperTranscriber : ITranscriber
     }
 
     /// <summary>
-    /// Transcribes the audio file specified in the processing context using Python Whisper.
+    /// Transcribes the audio file specified in the processing context using Python Whisper
+    /// and deletes the source audio upon successful completion.
     /// </summary>
     /// <param name="context">Processing context containing audio file path.</param>
     /// <returns>Transcript text.</returns>
@@ -73,6 +74,8 @@ public partial class WhisperTranscriber : ITranscriber
 
             var transcript = await File.ReadAllTextAsync(transcriptPath);
             LogTranscriptionCompleted(transcriptPath, transcript.Length);
+
+            DeleteSourceAudio(context.AudioPath);
 
             return transcript;
         }
@@ -246,6 +249,28 @@ public partial class WhisperTranscriber : ITranscriber
         }
     }
 
+    /// <summary>
+    /// Deletes the source audio file after successful transcription.
+    /// </summary>
+    /// <param name="audioPath">Path to the audio file to delete.</param>
+    private void DeleteSourceAudio(string audioPath)
+    {
+        try
+        {
+            if (File.Exists(audioPath))
+            {
+                LogDeletingSourceAudio(audioPath);
+                File.Delete(audioPath);
+                LogSourceAudioDeleted(audioPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            LogSourceAudioDeletionFailed(ex, audioPath);
+            // Continue processing even if deletion fails
+        }
+    }
+
     #endregion
 
     #region Helper Classes
@@ -328,6 +353,33 @@ public partial class WhisperTranscriber : ITranscriber
         Level = LogLevel.Information,
         Message = "Whisper process started with PID: {ProcessId}")]
     private partial void LogWhisperProcessStarted(int processId);
+
+    /// <summary>
+    /// Logs the start of source audio deletion.
+    /// </summary>
+    [LoggerMessage(
+        EventId = 3113,
+        Level = LogLevel.Information,
+        Message = "Deleting source audio file: {AudioPath}")]
+    private partial void LogDeletingSourceAudio(string audioPath);
+
+    /// <summary>
+    /// Logs successful deletion of source audio.
+    /// </summary>
+    [LoggerMessage(
+        EventId = 3114,
+        Level = LogLevel.Information,
+        Message = "Source audio file deleted successfully: {AudioPath}")]
+    private partial void LogSourceAudioDeleted(string audioPath);
+
+    /// <summary>
+    /// Logs failure to delete source audio.
+    /// </summary>
+    [LoggerMessage(
+        EventId = 3115,
+        Level = LogLevel.Warning,
+        Message = "Failed to delete source audio file: {AudioPath}")]
+    private partial void LogSourceAudioDeletionFailed(Exception ex, string audioPath);
 
     #endregion
 }
