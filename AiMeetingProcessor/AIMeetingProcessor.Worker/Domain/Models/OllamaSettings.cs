@@ -13,7 +13,7 @@ public class OllamaSettings
     /// <summary>
     /// Gets or sets the LLM model name to use for summarization.
     /// </summary>
-    public string Model { get; set; } = "llama3";
+    public string Model { get; set; } = "phi3";
 
     /// <summary>
     /// Gets or sets the prompt template for summarization.
