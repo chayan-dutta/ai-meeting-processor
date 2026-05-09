@@ -119,7 +119,7 @@ public partial class WhisperTranscriber : ITranscriber
                $"\"{context.AudioPath}\" " +
                $"--model {_options.Model} " +
                $"--output_format txt " +
-               $"--output_dir \"{_storagePaths.Output}\" " +
+               $"--output_dir \"{_storagePaths.Transcripts}\" " +
                $"--language {_options.Language}";
     }
 
@@ -234,7 +234,7 @@ public partial class WhisperTranscriber : ITranscriber
     private string GetTranscriptFilePath(string audioPath)
     {
         var fileName = $"{Path.GetFileNameWithoutExtension(audioPath)}.txt";
-        return Path.Combine(_storagePaths.Output, fileName);
+        return Path.Combine(_storagePaths.Transcripts, fileName);
     }
 
     /// <summary>

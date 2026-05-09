@@ -3,26 +3,65 @@
 namespace AIMeetingProcessor.Worker.Domain.Interfaces;
 
 /// <summary>
-/// Provides methods to prepare an input file for processing and to persist processing outputs.
+/// Handles file preparation, loading, cleanup,
+/// and persistence operations for the processing pipeline.
 /// </summary>
 public interface IFileHandler
 {
     /// <summary>
-    /// Prepares the specified input file for processing, creating and returning a <see cref="ProcessingContext"/>
-    /// that contains paths and initial state required by downstream processors.
+    /// Creates a processing context from a recording file.
     /// </summary>
-    /// <param name="filePath">The full path to the input file to prepare.</param>
+    /// <param name="recordingPath">
+    /// Full path of the MP4 recording file.
+    /// </param>
     /// <returns>
-    /// A <see cref="Task{TResult}"/> that, when completed, returns a <see cref="ProcessingContext"/>
-    /// representing the prepared file and related paths.
+    /// Initialized <see cref="ProcessingContext"/>.
     /// </returns>
-    Task<ProcessingContext> PrepareAsync(string filePath);
+    Task<ProcessingContext> CreateFromRecordingAsync(string recordingPath);
 
     /// <summary>
-    /// Persists outputs produced during processing (for example transcripts, summaries, and generated files)
-    /// to the configured output storage locations.
+    /// Creates a processing context from an existing audio file.
     /// </summary>
-    /// <param name="context">The <see cref="ProcessingContext"/> containing output data and paths to save.</param>
-    /// <returns>A <see cref="Task"/> that completes when all outputs have been saved.</returns>
-    Task SaveOutputsAsync(ProcessingContext context);
+    /// <param name="audioPath">
+    /// Full path of the WAV audio file.
+    /// </param>
+    /// <returns>
+    /// Initialized <see cref="ProcessingContext"/>.
+    /// </returns>
+    Task<ProcessingContext> CreateFromAudioAsync(string audioPath);
+
+    /// <summary>
+    /// Creates a processing context from an existing transcript file.
+    /// </summary>
+    /// <param name="transcriptPath">
+    /// Full path of the transcript file.
+    /// </param>
+    /// <returns>
+    /// Initialized <see cref="ProcessingContext"/>.
+    /// </returns>
+    Task<ProcessingContext> CreateFromTranscriptAsync(string transcriptPath);
+
+    /// <summary>
+    /// Deletes the original recording file after successful audio extraction.
+    /// </summary>
+    /// <param name="context">
+    /// Current processing context.
+    /// </param>
+    Task DeleteRecordingAsync(ProcessingContext context);
+
+    /// <summary>
+    /// Deletes the audio file after successful transcription.
+    /// </summary>
+    /// <param name="context">
+    /// Current processing context.
+    /// </param>
+    Task DeleteAudioAsync(ProcessingContext context);
+
+    /// <summary>
+    /// Saves the generated summary output.
+    /// </summary>
+    /// <param name="context">
+    /// Current processing context.
+    /// </param>
+    Task SaveSummaryAsync(ProcessingContext context);
 }

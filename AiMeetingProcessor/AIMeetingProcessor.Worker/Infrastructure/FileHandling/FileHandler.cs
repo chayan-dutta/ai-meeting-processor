@@ -1,11 +1,13 @@
-﻿using Microsoft.Extensions.Options;
+﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using AIMeetingProcessor.Worker.Domain.Interfaces;
 using AIMeetingProcessor.Worker.Domain.Models;
 
 namespace AIMeetingProcessor.Worker.Infrastructure.FileHandling;
 
 /// <summary>
-/// Handles preparing input media files for processing and persisting processing outputs.
+/// Handles file preparation, cleanup,
+/// archival and persistence operations.
 /// </summary>
 public partial class FileHandler : IFileHandler
 {
@@ -13,200 +15,231 @@ public partial class FileHandler : IFileHandler
     private readonly ILogger<FileHandler> _logger;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="FileHandler"/> class and ensures configured storage directories exist.
+    /// Initializes a new instance of the <see cref="FileHandler"/> class.
     /// </summary>
-    /// <param name="options">Configured <see cref="StoragePaths"/> wrapped in <see cref="IOptions{T}"/>.</param>
-    /// <param name="logger">Logger used to record file handling operations.</param>
-    public FileHandler(IOptions<StoragePaths> options, ILogger<FileHandler> logger)
+    public FileHandler(
+        IOptions<StoragePaths> options,
+        ILogger<FileHandler> logger)
     {
         _paths = options.Value;
         _logger = logger;
 
-        LogEnsuringDirectories(_paths.Recordings, _paths.Processing, _paths.Output, _paths.Temp);
-
         Directory.CreateDirectory(_paths.Recordings);
-        Directory.CreateDirectory(_paths.Processing);
-        Directory.CreateDirectory(_paths.Output);
-        Directory.CreateDirectory(_paths.Temp);
+        Directory.CreateDirectory(_paths.Audio);
+        Directory.CreateDirectory(_paths.Transcripts);
+        Directory.CreateDirectory(_paths.Summaries);
+        Directory.CreateDirectory(_paths.Archive);
     }
 
-    /// <summary>
-    /// Prepares the specified input file for processing by waiting until it is ready and moving it into the processing folder.
-    /// </summary>
-    /// <param name="filePath">Full path to the source file.</param>
-    /// <returns>
-    /// A <see cref="Task{TResult}"/> that, when completed, returns a <see cref="ProcessingContext"/>
-    /// containing the moved video path and base file name.
-    /// </returns>
-    public async Task<ProcessingContext> PrepareAsync(string filePath)
+    /// <inheritdoc />
+    public Task<ProcessingContext> CreateFromRecordingAsync(string recordingPath)
     {
-        LogPreparingFile(filePath);
+        var fileName = Path.GetFileNameWithoutExtension(recordingPath);
 
-        await WaitForFileReadyAsync(filePath);
-
-        var fileName = Path.GetFileName(filePath);
-        var destPath = Path.Combine(_paths.Processing, fileName);
-
-        LogMovingFile(filePath, destPath);
-        File.Move(filePath, destPath, true);
-
-        return new ProcessingContext
+        var context = new ProcessingContext
         {
-            VideoPath = destPath,
-            BaseFileName = Path.GetFileNameWithoutExtension(destPath)
+            VideoPath = recordingPath,
+            BaseFileName = fileName,
+
+            AudioPath = Path.Combine(
+                _paths.Audio,
+                $"{fileName}.wav"),
+
+            AudioExtractionCompleted = false,
+            TranscriptionCompleted = false,
+            SummarizationCompleted = false
         };
+
+        LogContextCreated(recordingPath);
+
+        return Task.FromResult(context);
     }
 
-    /// <summary>
-    /// Saves processing outputs (transcript and summary) to the configured output folder.
-    /// </summary>
-    /// <param name="context">The <see cref="ProcessingContext"/> containing outputs to save.</param>
-    /// <returns>A <see cref="Task"/> that completes when the outputs have been written.</returns>
-    public async Task SaveOutputsAsync(ProcessingContext context)
+    /// <inheritdoc />
+    public async Task<ProcessingContext> CreateFromAudioAsync(string audioPath)
     {
-        var transcriptPath = Path.Combine(_paths.Output, $"{context.BaseFileName}.txt");
-        var summaryPath = Path.Combine(_paths.Output, $"{context.BaseFileName}_summary.txt");
+        var fileName = Path.GetFileNameWithoutExtension(audioPath);
 
-        LogSavingOutputs(context.BaseFileName, transcriptPath, summaryPath);
+        var transcriptPath = Path.Combine(
+            _paths.Transcripts,
+            $"{fileName}.txt");
 
-        try
+        var transcript = string.Empty;
+
+        if (File.Exists(transcriptPath))
         {
-            await File.WriteAllTextAsync(transcriptPath, context.Transcript);
-            await File.WriteAllTextAsync(summaryPath, context.Summary);
+            transcript = await File.ReadAllTextAsync(transcriptPath);
+        }
 
-            LogOutputsSaved(context.BaseFileName);
-        }
-        catch (Exception ex)
+        var context = new ProcessingContext
         {
-            LogSaveFailed(ex, context.BaseFileName);
-            throw;
-        }
+            AudioPath = audioPath,
+            Transcript = transcript,
+            BaseFileName = fileName,
+
+            AudioExtractionCompleted = true,
+            TranscriptionCompleted = !string.IsNullOrWhiteSpace(transcript),
+            SummarizationCompleted = false
+        };
+
+        LogContextCreated(audioPath);
+
+        return context;
     }
 
-    /// <summary>
-    /// Waits until the specified file is available for exclusive read access.
-    /// </summary>
-    /// <param name="filePath">Path to the file to wait for.</param>
-    /// <returns>A <see cref="Task"/> that completes when the file is ready.</returns>
-    private async Task WaitForFileReadyAsync(string filePath)
+    /// <inheritdoc />
+    public async Task<ProcessingContext> CreateFromTranscriptAsync(string transcriptPath)
     {
-        LogWaitingForFile(filePath);
+        var fileName = Path.GetFileNameWithoutExtension(transcriptPath);
 
-        while (true)
+        var transcript = await File.ReadAllTextAsync(transcriptPath);
+
+        var context = new ProcessingContext
         {
-            try
-            {
-                using var stream = File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.None);
-                LogFileReady(filePath);
-                break;
-            }
-            catch (Exception ex)
-            {
-                LogFileNotReady(ex, filePath);
-                await Task.Delay(1000);
-            }
-        }
+            Transcript = transcript,
+            BaseFileName = fileName,
+
+            AudioExtractionCompleted = true,
+            TranscriptionCompleted = true,
+            SummarizationCompleted = false
+        };
+
+        LogContextCreated(transcriptPath);
+
+        return context;
     }
 
-    #region LoggerMessage (High-performance logging)
+    /// <inheritdoc />
+    public Task DeleteRecordingAsync(ProcessingContext context)
+    {
+        if (!string.IsNullOrWhiteSpace(context.VideoPath) &&
+            File.Exists(context.VideoPath))
+        {
+            File.Delete(context.VideoPath);
+
+            LogRecordingDeleted(context.VideoPath);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task DeleteAudioAsync(ProcessingContext context)
+    {
+        if (!string.IsNullOrWhiteSpace(context.AudioPath) &&
+            File.Exists(context.AudioPath))
+        {
+            File.Delete(context.AudioPath);
+
+            LogAudioDeleted(context.AudioPath);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public async Task SaveSummaryAsync(ProcessingContext context)
+    {
+        if (string.IsNullOrWhiteSpace(context.Summary))
+        {
+            throw new InvalidOperationException(
+                "Summary content is empty.");
+        }
+
+        var summaryPath = Path.Combine(
+            _paths.Summaries,
+            $"{context.BaseFileName}_summary.txt");
+
+        await File.WriteAllTextAsync(
+            summaryPath,
+            context.Summary);
+
+        context.SummarizationCompleted = true;
+
+        LogSummarySaved(summaryPath);
+
+        await ArchiveCompletedFilesAsync(context, summaryPath);
+    }
 
     /// <summary>
-    /// Logs that storage directories are being ensured.
+    /// Archives completed processing files.
     /// </summary>
-    /// <param name="recordings">Recordings directory path.</param>
-    /// <param name="processing">Processing directory path.</param>
-    /// <param name="output">Output directory path.</param>
-    /// <param name="temp">Temp directory path.</param>
+    private async Task ArchiveCompletedFilesAsync(
+        ProcessingContext context,
+        string summaryPath)
+    {
+        var archiveFolder = Path.Combine(
+            _paths.Archive,
+            context.BaseFileName);
+
+        Directory.CreateDirectory(archiveFolder);
+
+        var transcriptPath = Path.Combine(
+            _paths.Transcripts,
+            $"{context.BaseFileName}.txt");
+
+        if (File.Exists(transcriptPath))
+        {
+            var archivedTranscriptPath = Path.Combine(
+                archiveFolder,
+                Path.GetFileName(transcriptPath));
+
+            File.Move(
+                transcriptPath,
+                archivedTranscriptPath,
+                true);
+
+            LogFileArchived(transcriptPath);
+        }
+
+        if (File.Exists(summaryPath))
+        {
+            var archivedSummaryPath = Path.Combine(
+                archiveFolder,
+                Path.GetFileName(summaryPath));
+
+            File.Move(
+                summaryPath,
+                archivedSummaryPath,
+                true);
+
+            LogFileArchived(summaryPath);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    #region Logging
+
     [LoggerMessage(
-        EventId = 2001,
+        EventId = 6001,
         Level = LogLevel.Information,
-        Message = "Ensuring storage directories exist: Recordings={Recordings}, Processing={Processing}, Output={Output}, Temp={Temp}")]
-    private partial void LogEnsuringDirectories(string recordings, string processing, string output, string temp);
+        Message = "Processing context created for {FilePath}")]
+    private partial void LogContextCreated(string filePath);
 
-    /// <summary>
-    /// Logs that a file is being prepared for processing.
-    /// </summary>
-    /// <param name="filePath">The file path being prepared.</param>
     [LoggerMessage(
-        EventId = 2002,
+        EventId = 6002,
         Level = LogLevel.Information,
-        Message = "Preparing file for processing: {FilePath}")]
-    private partial void LogPreparingFile(string filePath);
+        Message = "Recording deleted: {FilePath}")]
+    private partial void LogRecordingDeleted(string filePath);
 
-    /// <summary>
-    /// Logs a file move into the processing folder.
-    /// </summary>
-    /// <param name="source">Source file path.</param>
-    /// <param name="destination">Destination file path.</param>
     [LoggerMessage(
-        EventId = 2003,
+        EventId = 6003,
         Level = LogLevel.Information,
-        Message = "Moving file to processing folder: {Source} -> {Destination}")]
-    private partial void LogMovingFile(string source, string destination);
+        Message = "Audio deleted: {FilePath}")]
+    private partial void LogAudioDeleted(string filePath);
 
-    /// <summary>
-    /// Logs that outputs are being saved for a given base file name.
-    /// </summary>
-    /// <param name="baseFileName">Base file name used for outputs.</param>
-    /// <param name="transcriptPath">Path for the transcript file.</param>
-    /// <param name="summaryPath">Path for the summary file.</param>
     [LoggerMessage(
-        EventId = 2004,
+        EventId = 6004,
         Level = LogLevel.Information,
-        Message = "Saving outputs for {BaseFileName}: Transcript={TranscriptPath}, Summary={SummaryPath}")]
-    private partial void LogSavingOutputs(string baseFileName, string transcriptPath, string summaryPath);
+        Message = "Summary saved: {SummaryPath}")]
+    private partial void LogSummarySaved(string summaryPath);
 
-    /// <summary>
-    /// Logs that outputs were saved successfully.
-    /// </summary>
-    /// <param name="baseFileName">Base file name used for outputs.</param>
     [LoggerMessage(
-        EventId = 2005,
+        EventId = 6005,
         Level = LogLevel.Information,
-        Message = "Outputs saved for {BaseFileName}")]
-    private partial void LogOutputsSaved(string baseFileName);
-
-    /// <summary>
-    /// Logs a failure saving outputs.
-    /// </summary>
-    /// <param name="ex">The exception encountered.</param>
-    /// <param name="baseFileName">Base file name used for outputs.</param>
-    [LoggerMessage(
-        EventId = 2006,
-        Level = LogLevel.Error,
-        Message = "Failed to save outputs for {BaseFileName}")]
-    private partial void LogSaveFailed(Exception ex, string baseFileName);
-
-    /// <summary>
-    /// Logs that the file wait loop has started.
-    /// </summary>
-    /// <param name="filePath">The file path being awaited.</param>
-    [LoggerMessage(
-        EventId = 2007,
-        Level = LogLevel.Debug,
-        Message = "Waiting for file to be ready: {FilePath}")]
-    private partial void LogWaitingForFile(string filePath);
-
-    /// <summary>
-    /// Logs that the file is ready for processing.
-    /// </summary>
-    /// <param name="filePath">The file path that is ready.</param>
-    [LoggerMessage(
-        EventId = 2008,
-        Level = LogLevel.Debug,
-        Message = "File is ready: {FilePath}")]
-    private partial void LogFileReady(string filePath);
-
-    /// <summary>
-    /// Logs that the file is not yet ready and will be retried.
-    /// </summary>
-    /// <param name="ex">The exception observed when attempting to open the file.</param>
-    /// <param name="filePath">The file path that is not ready.</param>
-    [LoggerMessage(
-        EventId = 2009,
-        Level = LogLevel.Trace,
-        Message = "File not ready yet: {FilePath}. Retrying...")]
-    private partial void LogFileNotReady(Exception ex, string filePath);
+        Message = "Archived file: {FilePath}")]
+    private partial void LogFileArchived(string filePath);
 
     #endregion
 }

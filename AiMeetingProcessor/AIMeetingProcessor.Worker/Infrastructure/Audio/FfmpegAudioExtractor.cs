@@ -29,7 +29,7 @@ public partial class FfmpegAudioExtractor : IAudioExtractor
     /// </summary>
     public async Task<string> ExtractAsync(ProcessingContext context)
     {
-        var outputPath = Path.Combine(_paths.Temp, $"{context.BaseFileName}.wav");
+        var outputPath = Path.Combine(_paths.Audio, $"{context.BaseFileName}.wav");
 
         LogAudioExtractionStarted(context.VideoPath, outputPath);
 

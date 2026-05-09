@@ -1,22 +1,18 @@
 ﻿using AIMeetingProcessor.Worker.Domain.Interfaces;
+using AIMeetingProcessor.Worker.Domain.Models;
 
 namespace AIMeetingProcessor.Worker.Application;
 
 /// <summary>
-/// Orchestrates the processing pipeline for a meeting media file by coordinating file handling,
-/// audio extraction, transcription and summarization components.
+/// Coordinates media processing pipeline execution.
 /// </summary>
-/// <param name="fileHandler">Handles preparing input files and saving processing outputs.</param>
-/// <param name="audioExtractor">Extracts audio from the provided media file.</param>
-/// <param name="transcriber">Produces a transcript from extracted audio.</param>
-/// <param name="summarizer">Generates a summary from the transcript.</param>
-/// <param name="logger">Logs pipeline progress and errors.</param>
 public partial class PipelineOrchestrator(
     IFileHandler fileHandler,
     IAudioExtractor audioExtractor,
     ITranscriber transcriber,
     ISummarizer summarizer,
-    ILogger<PipelineOrchestrator> logger) : IPipelineOrchestrator
+    ILogger<PipelineOrchestrator> logger)
+    : IPipelineOrchestrator
 {
     private readonly IFileHandler _fileHandler = fileHandler;
     private readonly IAudioExtractor _audioExtractor = audioExtractor;
@@ -24,37 +20,116 @@ public partial class PipelineOrchestrator(
     private readonly ISummarizer _summarizer = summarizer;
     private readonly ILogger<PipelineOrchestrator> _logger = logger;
 
-    /// <inheritdoc/>
-    public async Task ProcessAsync(string filePath, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public async Task ProcessFromRecordingAsync(
+        string mp4Path,
+        CancellationToken cancellationToken)
     {
+        PipelineStarted(_logger, mp4Path);
+
         try
         {
-            PipelineStarted(_logger, filePath, nameof(PipelineOrchestrator), nameof(ProcessAsync));
-
-            var context = await _fileHandler.PrepareAsync(filePath);
+            var context = await _fileHandler.CreateFromRecordingAsync(mp4Path);
 
             context.AudioPath = await _audioExtractor.ExtractAsync(context);
 
+            await _fileHandler.DeleteRecordingAsync(context);
+
             context.Transcript = await _transcriber.TranscribeAsync(context);
+
+            await _fileHandler.DeleteAudioAsync(context);
 
             context.Summary = await _summarizer.SummarizeAsync(context);
 
-            await _fileHandler.SaveOutputsAsync(context);
+            await _fileHandler.SaveSummaryAsync(context);
 
-            PipelineCompleted(_logger, filePath, nameof(PipelineOrchestrator), nameof(ProcessAsync));
+            PipelineCompleted(_logger, mp4Path);
         }
         catch (Exception ex)
         {
-            PipelineFailed(_logger, ex, filePath, nameof(PipelineOrchestrator), nameof(ProcessAsync));
+            PipelineFailed(_logger, ex, mp4Path);
+            throw;
         }
     }
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Pipeline started for {File} in {Type}.{Method}")]
-    private static partial void PipelineStarted(ILogger logger, string file, string type, string method);
+    /// <inheritdoc />
+    public async Task ProcessFromAudioAsync(
+        string audioPath,
+        CancellationToken cancellationToken)
+    {
+        PipelineStarted(_logger, audioPath);
 
-    [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "Pipeline completed for {File} in {Type}.{Method}")]
-    private static partial void PipelineCompleted(ILogger logger, string file, string type, string method);
+        try
+        {
+            var context = await _fileHandler.CreateFromAudioAsync(audioPath);
 
-    [LoggerMessage(EventId = 3, Level = LogLevel.Error, Message = "Pipeline failed for {File} in {Type}.{Method}")]
-    private static partial void PipelineFailed(ILogger logger, Exception exception, string file, string type, string method);
+            context.Transcript = await _transcriber.TranscribeAsync(context);
+
+            await _fileHandler.DeleteAudioAsync(context);
+
+            context.Summary = await _summarizer.SummarizeAsync(context);
+
+            await _fileHandler.SaveSummaryAsync(context);
+
+            PipelineCompleted(_logger, audioPath);
+        }
+        catch (Exception ex)
+        {
+            PipelineFailed(_logger, ex, audioPath);
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task ProcessFromTranscriptAsync(
+        string transcriptPath,
+        CancellationToken cancellationToken)
+    {
+        PipelineStarted(_logger, transcriptPath);
+
+        try
+        {
+            var context = await _fileHandler.CreateFromTranscriptAsync(transcriptPath);
+
+            context.Summary = await _summarizer.SummarizeAsync(context);
+
+            await _fileHandler.SaveSummaryAsync(context);
+
+            PipelineCompleted(_logger, transcriptPath);
+        }
+        catch (Exception ex)
+        {
+            PipelineFailed(_logger, ex, transcriptPath);
+            throw;
+        }
+    }
+
+    #region Logging
+
+    [LoggerMessage(
+        EventId = 1,
+        Level = LogLevel.Information,
+        Message = "Pipeline started for {FilePath}")]
+    private static partial void PipelineStarted(
+        ILogger logger,
+        string filePath);
+
+    [LoggerMessage(
+        EventId = 2,
+        Level = LogLevel.Information,
+        Message = "Pipeline completed for {FilePath}")]
+    private static partial void PipelineCompleted(
+        ILogger logger,
+        string filePath);
+
+    [LoggerMessage(
+        EventId = 3,
+        Level = LogLevel.Error,
+        Message = "Pipeline failed for {FilePath}")]
+    private static partial void PipelineFailed(
+        ILogger logger,
+        Exception ex,
+        string filePath);
+
+    #endregion
 }

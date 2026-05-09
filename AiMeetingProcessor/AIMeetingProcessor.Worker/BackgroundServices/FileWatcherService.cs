@@ -1,14 +1,14 @@
-﻿using AIMeetingProcessor.Worker.Domain.Interfaces;
-using AIMeetingProcessor.Worker.Domain.Models;
+﻿using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using System.Collections.Concurrent;
-using System.Diagnostics;
+using AIMeetingProcessor.Worker.Domain.Interfaces;
+using AIMeetingProcessor.Worker.Domain.Models;
 
 namespace AIMeetingProcessor.Worker.Services;
 
 /// <summary>
-/// Background service responsible for monitoring a folder for new MP4 files,
-/// ensuring they are ready for processing, and delegating them to the processing pipeline.
+/// Background service responsible for monitoring pipeline folders
+/// and resuming incomplete processing tasks.
 /// </summary>
 public partial class FileWatcherService : BackgroundService
 {
@@ -16,8 +16,13 @@ public partial class FileWatcherService : BackgroundService
     private readonly StoragePaths _paths;
     private readonly ILogger<FileWatcherService> _logger;
 
-    private readonly ConcurrentDictionary<string, bool> _processingFiles = new();
+    private readonly SemaphoreSlim _semaphore = new(1, 1);
 
+    private const int ScanIntervalSeconds = 5;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FileWatcherService"/> class.
+    /// </summary>
     public FileWatcherService(
         IPipelineOrchestrator pipeline,
         IOptions<StoragePaths> options,
@@ -28,10 +33,14 @@ public partial class FileWatcherService : BackgroundService
         _logger = logger;
 
         Directory.CreateDirectory(_paths.Recordings);
+        Directory.CreateDirectory(_paths.Audio);
+        Directory.CreateDirectory(_paths.Transcripts);
+        Directory.CreateDirectory(_paths.Summaries);
+        Directory.CreateDirectory(_paths.Archive);
     }
 
     /// <summary>
-    /// Main execution loop that scans for new MP4 files.
+    /// Main background execution loop.
     /// </summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -41,47 +50,123 @@ public partial class FileWatcherService : BackgroundService
         {
             try
             {
-                ScanAndProcessFiles(stoppingToken);
+                await ResumeIncompleteProcessesAsync(stoppingToken);
             }
             catch (Exception ex)
             {
                 LogScanError(ex);
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+            await Task.Delay(TimeSpan.FromSeconds(ScanIntervalSeconds), stoppingToken);
         }
 
         LogServiceStopped();
     }
 
-    private void ScanAndProcessFiles(CancellationToken ct)
+    /// <summary>
+    /// Scans all processing stages and resumes unfinished work.
+    /// </summary>
+    private async Task ResumeIncompleteProcessesAsync(CancellationToken ct)
     {
-        var files = Directory.GetFiles(_paths.Recordings, "*.mp4");
-
-        foreach (var file in files)
+        if (!await _semaphore.WaitAsync(0, ct))
         {
-            if (!_processingFiles.TryAdd(file, true))
-                continue;
-
-            LogFileDetected(file);
-
-            _ = ProcessFileAsync(file, ct);
+            LogScanSkipped();
+            return;
         }
-    }
 
-    private async Task ProcessFileAsync(string file, CancellationToken ct)
-    {
         try
         {
-            await _pipeline.ProcessAsync(file, ct);
-        }
-        catch (Exception ex)
-        {
-            LogProcessingError(file, ex);
+            await ProcessPendingRecordingsAsync(ct);
+
+            await ProcessPendingAudioAsync(ct);
+
+            await ProcessPendingTranscriptsAsync(ct);
         }
         finally
         {
-            _processingFiles.TryRemove(file, out _);
+            _semaphore.Release();
+        }
+    }
+
+    /// <summary>
+    /// Processes MP4 files waiting for audio extraction.
+    /// </summary>
+    private async Task ProcessPendingRecordingsAsync(CancellationToken ct)
+    {
+        var mp4Files = Directory.GetFiles(_paths.Recordings, "*.mp4");
+
+        foreach (var mp4File in mp4Files)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var fileName = Path.GetFileNameWithoutExtension(mp4File);
+
+            var audioPath = Path.Combine(_paths.Audio, $"{fileName}.wav");
+
+            if (File.Exists(audioPath))
+            {
+                continue;
+            }
+
+            LogResumingFromRecording(mp4File);
+
+            await _pipeline.ProcessFromRecordingAsync(mp4File, ct);
+        }
+    }
+
+    /// <summary>
+    /// Processes audio files waiting for transcription.
+    /// </summary>
+    private async Task ProcessPendingAudioAsync(CancellationToken ct)
+    {
+        var audioFiles = Directory.GetFiles(_paths.Audio, "*.wav");
+
+        foreach (var audioFile in audioFiles)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var fileName = Path.GetFileNameWithoutExtension(audioFile);
+
+            var transcriptPath = Path.Combine(
+                _paths.Transcripts,
+                $"{fileName}.txt");
+
+            if (File.Exists(transcriptPath))
+            {
+                continue;
+            }
+
+            LogResumingFromAudio(audioFile);
+
+            await _pipeline.ProcessFromAudioAsync(audioFile, ct);
+        }
+    }
+
+    /// <summary>
+    /// Processes transcript files waiting for summarization.
+    /// </summary>
+    private async Task ProcessPendingTranscriptsAsync(CancellationToken ct)
+    {
+        var transcriptFiles = Directory.GetFiles(_paths.Transcripts, "*.txt");
+
+        foreach (var transcriptFile in transcriptFiles)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var fileName = Path.GetFileNameWithoutExtension(transcriptFile);
+
+            var summaryPath = Path.Combine(
+                _paths.Summaries,
+                $"{fileName}_summary.txt");
+
+            if (File.Exists(summaryPath))
+            {
+                continue;
+            }
+
+            LogResumingFromTranscript(transcriptFile);
+
+            await _pipeline.ProcessFromTranscriptAsync(transcriptFile, ct);
         }
     }
 
@@ -102,20 +187,32 @@ public partial class FileWatcherService : BackgroundService
     [LoggerMessage(
         EventId = 5003,
         Level = LogLevel.Information,
-        Message = "New file detected: {FilePath}")]
-    private partial void LogFileDetected(string filePath);
+        Message = "Resuming processing from recording file: {FilePath}")]
+    private partial void LogResumingFromRecording(string filePath);
 
     [LoggerMessage(
         EventId = 5004,
-        Level = LogLevel.Error,
-        Message = "Error during file scan")]
-    private partial void LogScanError(Exception ex);
+        Level = LogLevel.Information,
+        Message = "Resuming processing from audio file: {FilePath}")]
+    private partial void LogResumingFromAudio(string filePath);
 
     [LoggerMessage(
         EventId = 5005,
+        Level = LogLevel.Information,
+        Message = "Resuming processing from transcript file: {FilePath}")]
+    private partial void LogResumingFromTranscript(string filePath);
+
+    [LoggerMessage(
+        EventId = 5006,
         Level = LogLevel.Error,
-        Message = "Error processing file: {FilePath}")]
-    private partial void LogProcessingError(string filePath, Exception ex);
+        Message = "Error occurred while scanning folders")]
+    private partial void LogScanError(Exception ex);
+
+    [LoggerMessage(
+        EventId = 5007,
+        Level = LogLevel.Warning,
+        Message = "Previous scan still running. Skipping current scan cycle")]
+    private partial void LogScanSkipped();
 
     #endregion
 }
