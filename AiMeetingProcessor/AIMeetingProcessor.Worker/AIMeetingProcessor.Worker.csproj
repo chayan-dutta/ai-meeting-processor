@@ -11,9 +11,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Assets\Processing\" />
+    <Folder Include="Assets\Archive\" />
     <Folder Include="Assets\Recordings\" />
-    <Folder Include="Assets\Temp\" />
   </ItemGroup>
 
 </Project>
