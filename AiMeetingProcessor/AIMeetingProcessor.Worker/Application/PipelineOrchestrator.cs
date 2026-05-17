@@ -1,5 +1,7 @@
-﻿using AIMeetingProcessor.Worker.Domain.Interfaces;
+﻿using AIMeetingProcessor.Worker.Domain.Entities;
+using AIMeetingProcessor.Worker.Domain.Interfaces;
 using AIMeetingProcessor.Worker.Domain.Models;
+using AIMeetingProcessor.Worker.Infrastructure.DbRepositories;
 
 namespace AIMeetingProcessor.Worker.Application;
 
@@ -11,6 +13,7 @@ public partial class PipelineOrchestrator(
     IAudioExtractor audioExtractor,
     ITranscriber transcriber,
     ISummarizer summarizer,
+    IMeetingJobRepository meetingJobRepository,
     ILogger<PipelineOrchestrator> logger)
     : IPipelineOrchestrator
 {
@@ -18,6 +21,7 @@ public partial class PipelineOrchestrator(
     private readonly IAudioExtractor _audioExtractor = audioExtractor;
     private readonly ITranscriber _transcriber = transcriber;
     private readonly ISummarizer _summarizer = summarizer;
+    private readonly IMeetingJobRepository _meetingJobRepository = meetingJobRepository;
     private readonly ILogger<PipelineOrchestrator> _logger = logger;
 
     /// <inheritdoc />
@@ -27,27 +31,81 @@ public partial class PipelineOrchestrator(
     {
         PipelineStarted(_logger, mp4Path);
 
+        MeetingJob? job = null;
+
         try
         {
-            var context = await _fileHandler.CreateFromRecordingAsync(mp4Path);
+            var storedFileName = Path.GetFileName(mp4Path);
 
-            context.AudioPath = await _audioExtractor.ExtractAsync(context);
+            job = await _meetingJobRepository
+                .GetByStoredFileNameAsync(storedFileName);
+
+            if (job == null)
+            {
+                throw new InvalidOperationException(
+                    $"Meeting job not found for file '{storedFileName}'.");
+            }
+
+            await UpdateStatusAsync(
+                job,
+                JobStatuses.Processing);
+
+            job.StartedAtUtc = DateTime.UtcNow;
+
+            await _meetingJobRepository.SaveChangesAsync();
+
+            var context = await _fileHandler
+                .CreateFromRecordingAsync(mp4Path);
+
+            // AUDIO EXTRACTION
+            context.AudioPath = await _audioExtractor
+                .ExtractAsync(context);
 
             await _fileHandler.DeleteRecordingAsync(context);
 
-            context.Transcript = await _transcriber.TranscribeAsync(context);
+            // TRANSCRIPTION
+            await UpdateStatusAsync(
+                job,
+                JobStatuses.Transcribing);
+
+            context.Transcript = await _transcriber
+                .TranscribeAsync(context);
 
             await _fileHandler.DeleteAudioAsync(context);
 
-            context.Summary = await _summarizer.SummarizeAsync(context);
+            // SUMMARY GENERATION
+            await UpdateStatusAsync(
+                job,
+                JobStatuses.GeneratingSummary);
+
+            context.Summary = await _summarizer
+                .SummarizeAsync(context);
 
             await _fileHandler.SaveSummaryAsync(context);
+
+            // COMPLETED
+            job.Summary = context.Summary;
+            job.CompletedAtUtc = DateTime.UtcNow;
+
+            await UpdateStatusAsync(
+                job,
+                JobStatuses.Completed);
 
             PipelineCompleted(_logger, mp4Path);
         }
         catch (Exception ex)
         {
+            if (job != null)
+            {
+                job.ErrorMessage = ex.Message;
+
+                await UpdateStatusAsync(
+                    job,
+                    JobStatuses.Failed);
+            }
+
             PipelineFailed(_logger, ex, mp4Path);
+
             throw;
         }
     }
@@ -61,13 +119,16 @@ public partial class PipelineOrchestrator(
 
         try
         {
-            var context = await _fileHandler.CreateFromAudioAsync(audioPath);
+            var context = await _fileHandler
+                .CreateFromAudioAsync(audioPath);
 
-            context.Transcript = await _transcriber.TranscribeAsync(context);
+            context.Transcript = await _transcriber
+                .TranscribeAsync(context);
 
             await _fileHandler.DeleteAudioAsync(context);
 
-            context.Summary = await _summarizer.SummarizeAsync(context);
+            context.Summary = await _summarizer
+                .SummarizeAsync(context);
 
             await _fileHandler.SaveSummaryAsync(context);
 
@@ -76,6 +137,7 @@ public partial class PipelineOrchestrator(
         catch (Exception ex)
         {
             PipelineFailed(_logger, ex, audioPath);
+
             throw;
         }
     }
@@ -89,9 +151,11 @@ public partial class PipelineOrchestrator(
 
         try
         {
-            var context = await _fileHandler.CreateFromTranscriptAsync(transcriptPath);
+            var context = await _fileHandler
+                .CreateFromTranscriptAsync(transcriptPath);
 
-            context.Summary = await _summarizer.SummarizeAsync(context);
+            context.Summary = await _summarizer
+                .SummarizeAsync(context);
 
             await _fileHandler.SaveSummaryAsync(context);
 
@@ -100,8 +164,23 @@ public partial class PipelineOrchestrator(
         catch (Exception ex)
         {
             PipelineFailed(_logger, ex, transcriptPath);
+
             throw;
         }
+    }
+
+    /// <summary>
+    /// Updates the status of a meeting job and persists changes.
+    /// </summary>
+    private async Task UpdateStatusAsync(
+        MeetingJob job,
+        string status)
+    {
+        job.Status = status;
+
+        await _meetingJobRepository.UpdateAsync(job);
+
+        await _meetingJobRepository.SaveChangesAsync();
     }
 
     #region Logging
