@@ -2,6 +2,7 @@ using AIMeetingProcessor.Worker.Application;
 using AIMeetingProcessor.Worker.Domain.Interfaces;
 using AIMeetingProcessor.Worker.Domain.Models;
 using AIMeetingProcessor.Worker.Infrastructure.Audio;
+using AIMeetingProcessor.Worker.Infrastructure.DbRepositories;
 using AIMeetingProcessor.Worker.Infrastructure.FileHandling;
 using AIMeetingProcessor.Worker.Infrastructure.JobDatabaseContext;
 using AIMeetingProcessor.Worker.Infrastructure.Summarization;
@@ -55,6 +56,8 @@ builder.Services.AddSingleton<IAudioExtractor, FfmpegAudioExtractor>();
 builder.Services.AddSingleton<ITranscriber, WhisperTranscriber>();
 
 builder.Services.AddSingleton<IPipelineOrchestrator, PipelineOrchestrator>();
+
+builder.Services.AddScoped<IMeetingJobRepository, MeetingJobRepository>();
 
 // -------------------------------------
 // Background Service
