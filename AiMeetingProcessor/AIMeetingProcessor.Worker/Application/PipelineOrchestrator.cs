@@ -1,8 +1,4 @@
-﻿using System;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
-using AIMeetingProcessor.Worker.Domain.Entities;
+﻿using AIMeetingProcessor.Worker.Domain.Entities;
 using AIMeetingProcessor.Worker.Domain.Interfaces;
 using AIMeetingProcessor.Worker.Domain.Models;
 using AIMeetingProcessor.Worker.Infrastructure.DbRepositories;
