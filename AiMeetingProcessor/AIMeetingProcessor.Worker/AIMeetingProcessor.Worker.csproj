@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="database_scripts.sql" />
+    <None Remove="database_scripts.sql" />
   </ItemGroup>
 
   <ItemGroup>

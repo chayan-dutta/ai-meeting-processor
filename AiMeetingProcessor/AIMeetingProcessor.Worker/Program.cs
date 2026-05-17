@@ -51,11 +51,11 @@ builder.Services.AddHttpClient<ISummarizer, OllamaSummarizer>(client =>
 // Dependency Injection
 // -------------------------------------
 
-builder.Services.AddSingleton<IFileHandler, FileHandler>();
-builder.Services.AddSingleton<IAudioExtractor, FfmpegAudioExtractor>();
-builder.Services.AddSingleton<ITranscriber, WhisperTranscriber>();
+builder.Services.AddScoped<IFileHandler, FileHandler>();
+builder.Services.AddScoped<IAudioExtractor, FfmpegAudioExtractor>();
+builder.Services.AddScoped<ITranscriber, WhisperTranscriber>();
 
-builder.Services.AddSingleton<IPipelineOrchestrator, PipelineOrchestrator>();
+builder.Services.AddScoped<IPipelineOrchestrator, PipelineOrchestrator>();
 
 builder.Services.AddScoped<IMeetingJobRepository, MeetingJobRepository>();
 

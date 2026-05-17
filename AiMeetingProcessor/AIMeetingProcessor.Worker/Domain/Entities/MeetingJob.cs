@@ -25,19 +25,14 @@ public class MeetingJob
     [Column("status")]
     public string Status { get; set; } = default!;
 
+    [Column("transcript")]
+    public string? Transcript { get; set; }
+
     [Column("summary")]
     public string? Summary { get; set; }
 
     [Column("error_message")]
     public string? ErrorMessage { get; set; }
-
-    [Column("transcript_path")]
-    [MaxLength(500)]
-    public string? TranscriptPath { get; set; }
-
-    [Column("summary_path")]
-    [MaxLength(500)]
-    public string? SummaryPath { get; set; }
 
     [Required]
     [Column("created_at_utc")]

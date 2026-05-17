@@ -5,14 +5,13 @@ using AIMeetingProcessor.Worker.Domain.Interfaces;
 using AIMeetingProcessor.Worker.Domain.Models;
 
 namespace AIMeetingProcessor.Worker.Services;
-
 /// <summary>
 /// Background service responsible for monitoring pipeline folders
 /// and resuming incomplete processing tasks.
 /// </summary>
 public partial class FileWatcherService : BackgroundService
 {
-    private readonly IPipelineOrchestrator _pipeline;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly StoragePaths _paths;
     private readonly ILogger<FileWatcherService> _logger;
 
@@ -24,11 +23,11 @@ public partial class FileWatcherService : BackgroundService
     /// Initializes a new instance of the <see cref="FileWatcherService"/> class.
     /// </summary>
     public FileWatcherService(
-        IPipelineOrchestrator pipeline,
+        IServiceScopeFactory scopeFactory,
         IOptions<StoragePaths> options,
         ILogger<FileWatcherService> logger)
     {
-        _pipeline = pipeline;
+        _scopeFactory = scopeFactory;
         _paths = options.Value;
         _logger = logger;
 
@@ -42,7 +41,8 @@ public partial class FileWatcherService : BackgroundService
     /// <summary>
     /// Main background execution loop.
     /// </summary>
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(
+        CancellationToken stoppingToken)
     {
         LogServiceStarted();
 
@@ -57,7 +57,9 @@ public partial class FileWatcherService : BackgroundService
                 LogScanError(ex);
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(ScanIntervalSeconds), stoppingToken);
+            await Task.Delay(
+                TimeSpan.FromSeconds(ScanIntervalSeconds),
+                stoppingToken);
         }
 
         LogServiceStopped();
@@ -66,7 +68,8 @@ public partial class FileWatcherService : BackgroundService
     /// <summary>
     /// Scans all processing stages and resumes unfinished work.
     /// </summary>
-    private async Task ResumeIncompleteProcessesAsync(CancellationToken ct)
+    private async Task ResumeIncompleteProcessesAsync(
+        CancellationToken ct)
     {
         if (!await _semaphore.WaitAsync(0, ct))
         {
@@ -91,17 +94,22 @@ public partial class FileWatcherService : BackgroundService
     /// <summary>
     /// Processes MP4 files waiting for audio extraction.
     /// </summary>
-    private async Task ProcessPendingRecordingsAsync(CancellationToken ct)
+    private async Task ProcessPendingRecordingsAsync(
+        CancellationToken ct)
     {
-        var mp4Files = Directory.GetFiles(_paths.Recordings, "*.mp4");
+        var mp4Files = Directory.GetFiles(
+            _paths.Recordings,
+            "*.mp4");
 
         foreach (var mp4File in mp4Files)
         {
             ct.ThrowIfCancellationRequested();
 
-            var fileName = Path.GetFileNameWithoutExtension(mp4File);
+            var fileName =
+                Path.GetFileNameWithoutExtension(mp4File);
 
-            var audioPath = Path.Combine(_paths.Audio, $"{fileName}.wav");
+            var audioPath =
+                Path.Combine(_paths.Audio, $"{fileName}.wav");
 
             if (File.Exists(audioPath))
             {
@@ -110,22 +118,33 @@ public partial class FileWatcherService : BackgroundService
 
             LogResumingFromRecording(mp4File);
 
-            await _pipeline.ProcessFromRecordingAsync(mp4File, ct);
+            using var scope = _scopeFactory.CreateScope();
+
+            var pipeline = scope.ServiceProvider
+                .GetRequiredService<IPipelineOrchestrator>();
+
+            await pipeline.ProcessFromRecordingAsync(
+                mp4File,
+                ct);
         }
     }
 
     /// <summary>
     /// Processes audio files waiting for transcription.
     /// </summary>
-    private async Task ProcessPendingAudioAsync(CancellationToken ct)
+    private async Task ProcessPendingAudioAsync(
+        CancellationToken ct)
     {
-        var audioFiles = Directory.GetFiles(_paths.Audio, "*.wav");
+        var audioFiles = Directory.GetFiles(
+            _paths.Audio,
+            "*.wav");
 
         foreach (var audioFile in audioFiles)
         {
             ct.ThrowIfCancellationRequested();
 
-            var fileName = Path.GetFileNameWithoutExtension(audioFile);
+            var fileName =
+                Path.GetFileNameWithoutExtension(audioFile);
 
             var transcriptPath = Path.Combine(
                 _paths.Transcripts,
@@ -138,22 +157,33 @@ public partial class FileWatcherService : BackgroundService
 
             LogResumingFromAudio(audioFile);
 
-            await _pipeline.ProcessFromAudioAsync(audioFile, ct);
+            using var scope = _scopeFactory.CreateScope();
+
+            var pipeline = scope.ServiceProvider
+                .GetRequiredService<IPipelineOrchestrator>();
+
+            await pipeline.ProcessFromAudioAsync(
+                audioFile,
+                ct);
         }
     }
 
     /// <summary>
     /// Processes transcript files waiting for summarization.
     /// </summary>
-    private async Task ProcessPendingTranscriptsAsync(CancellationToken ct)
+    private async Task ProcessPendingTranscriptsAsync(
+        CancellationToken ct)
     {
-        var transcriptFiles = Directory.GetFiles(_paths.Transcripts, "*.txt");
+        var transcriptFiles = Directory.GetFiles(
+            _paths.Transcripts,
+            "*.txt");
 
         foreach (var transcriptFile in transcriptFiles)
         {
             ct.ThrowIfCancellationRequested();
 
-            var fileName = Path.GetFileNameWithoutExtension(transcriptFile);
+            var fileName =
+                Path.GetFileNameWithoutExtension(transcriptFile);
 
             var summaryPath = Path.Combine(
                 _paths.Summaries,
@@ -166,7 +196,14 @@ public partial class FileWatcherService : BackgroundService
 
             LogResumingFromTranscript(transcriptFile);
 
-            await _pipeline.ProcessFromTranscriptAsync(transcriptFile, ct);
+            using var scope = _scopeFactory.CreateScope();
+
+            var pipeline = scope.ServiceProvider
+                .GetRequiredService<IPipelineOrchestrator>();
+
+            await pipeline.ProcessFromTranscriptAsync(
+                transcriptFile,
+                ct);
         }
     }
 
