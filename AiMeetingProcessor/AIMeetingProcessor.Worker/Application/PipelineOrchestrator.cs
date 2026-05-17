@@ -285,7 +285,7 @@ public partial class PipelineOrchestrator(
         EventId = 5,
         Level = LogLevel.Information,
         Message = "Meeting job loaded successfully. JobId: {JobId}, FileName: {FileName}")]
-    private partial void LogMeetingJobLoaded(string fileName, int jobId);
+    private partial void LogMeetingJobLoaded(string fileName, Guid jobId);
 
     /// <summary>
     /// Logs the start of a processing phase.
@@ -330,7 +330,7 @@ public partial class PipelineOrchestrator(
         EventId = 10,
         Level = LogLevel.Information,
         Message = "Job status updated. JobId: {JobId}, Status: {Status}")]
-    private partial void LogStatusUpdated(int jobId, string status);
+    private partial void LogStatusUpdated(Guid jobId, string status);
 
     #endregion
 }
