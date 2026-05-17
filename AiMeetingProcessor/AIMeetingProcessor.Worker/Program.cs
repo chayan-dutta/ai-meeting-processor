@@ -3,9 +3,11 @@ using AIMeetingProcessor.Worker.Domain.Interfaces;
 using AIMeetingProcessor.Worker.Domain.Models;
 using AIMeetingProcessor.Worker.Infrastructure.Audio;
 using AIMeetingProcessor.Worker.Infrastructure.FileHandling;
+using AIMeetingProcessor.Worker.Infrastructure.JobDatabaseContext;
 using AIMeetingProcessor.Worker.Infrastructure.Summarization;
 using AIMeetingProcessor.Worker.Infrastructure.Transcription;
 using AIMeetingProcessor.Worker.Services;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,6 +20,14 @@ builder.Services.Configure<StoragePaths>(
 
 builder.Services.Configure<TranscriptionOptions>(
     builder.Configuration.GetSection("Transcription"));
+
+// -------------------------------------
+// Database connection (PostgreSQL with Entity Framework Core)
+// -------------------------------------
+
+builder.Services.AddDbContext<MomGeneratorDbContext>(options =>
+    options.UseNpgsql(
+        builder.Configuration.GetConnectionString("DefaultConnection")));
 
 // -------------------------------------
 // Logging (default is fine for MVP)
