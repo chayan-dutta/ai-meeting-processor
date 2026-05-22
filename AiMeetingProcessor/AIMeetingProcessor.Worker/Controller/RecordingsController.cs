@@ -24,6 +24,16 @@ public partial class RecordingsController(
     private const string UploadingExtension = ".uploading";
 
     /// <summary>
+    /// Test endpoint to verify that the Meeting Processor Worker is running.
+    /// </summary>
+    /// <returns></returns>
+    [HttpGet]
+    public IActionResult GetStatus()
+    {
+        return Ok("Meeting Processor Worker is running.");
+    }
+
+    /// <summary>
     /// Uploads a recording file to the configured recordings directory.
     /// Files are written to a temporary file with .uploading extension and renamed upon completion.
     /// </summary>
