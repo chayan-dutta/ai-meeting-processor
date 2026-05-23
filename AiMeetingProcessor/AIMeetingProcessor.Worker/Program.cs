@@ -11,6 +11,8 @@ using AIMeetingProcessor.Worker.Infrastructure.JobDatabaseContext;
 using AIMeetingProcessor.Worker.Infrastructure.Summarization;
 using AIMeetingProcessor.Worker.Infrastructure.Transcription;
 using AIMeetingProcessor.Worker.Services;
+using AIMeetingProcessor.Worker.Infrastructure.Configuration;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -23,6 +25,10 @@ builder.Services.Configure<StoragePaths>(
 
 builder.Services.Configure<TranscriptionOptions>(
     builder.Configuration.GetSection("Transcription"));
+
+// Add OllamaSettings configuration
+builder.Services.Configure<OllamaSettings>(
+    builder.Configuration.GetSection("OllamaSettings"));
 
 // =====================================================
 // Database Connection (PostgreSQL with Entity Framework Core)
@@ -82,10 +88,14 @@ builder.Services.AddCors(options =>
 // HttpClient (for Ollama)
 // =====================================================
 
-builder.Services.AddHttpClient<ISummarizer, OllamaSummarizer>(client =>
+builder.Services.AddHttpClient<ISummarizer, OllamaSummarizer>((serviceProvider, client) =>
 {
-    client.BaseAddress = new Uri("http://localhost:11434");
-    client.Timeout = TimeSpan.FromMinutes(5);
+    var ollamaSettings = serviceProvider
+        .GetRequiredService<IOptions<OllamaSettings>>()
+        .Value;
+
+    client.BaseAddress = new Uri(ollamaSettings.ApiEndpoint);
+    client.Timeout = TimeSpan.FromSeconds(ollamaSettings.TimeoutSeconds);
 });
 
 // =====================================================
