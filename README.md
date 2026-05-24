@@ -175,25 +175,23 @@ This prevents reprocessing already completed stages and improves reliability for
 ## Upload Recording
 
 ```http
-POST /api/meetings/upload
+POST /api/Recordings/upload
 ```
 
 Uploads a meeting recording for processing.
+Returns: Upload status and the job Id.
 
 ---
 
-## Get Job Status
+## Get Job Status, Summary (if completed)
 
 ```http
-GET /api/meetings/{jobId}/status
+GET /api/Jobs/{Jobid}
 ```
 
-Returns the current processing status.
+Returns the current processing status / summary (if completed).
 
 Example statuses:
-
-- Pending
-- AudioExtracted
 - Transcribing
 - Summarizing
 - Completed
@@ -204,20 +202,10 @@ Example statuses:
 ## Get Transcript
 
 ```http
-GET /api/meetings/{jobId}/transcript
+GET /api/Jobs/{jobId}/transcript
 ```
 
 Returns the generated transcript for the meeting.
-
----
-
-## Get Meeting Summary
-
-```http
-GET /api/meetings/{jobId}/summary
-```
-
-Returns the generated MOM summary and action items.
 
 ---
 
