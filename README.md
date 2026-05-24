@@ -1,6 +1,31 @@
+````markdown
 # AI Meeting Processor (MOM Generation)
 
-## Project Overview
+## Table of Contents
+
+- [Project Overview](#project-overview)
+- [Tech Stack](#tech-stack)
+- [High Level Architecture](#high-level-architecture)
+- [Project Flow](#project-flow)
+- [Fault Tolerance & Resume Capability](#fault-tolerance--resume-capability)
+- [API Endpoints](#api-endpoints)
+- [Local Development Setup](#local-development-setup)
+  - [Install Visual Studio 2022](#install-visual-studio-2022)
+  - [Install PostgreSQL](#install-postgresql)
+  - [Install FFmpeg](#install-ffmpeg)
+  - [Install Ollama](#install-ollama)
+  - [Install Whisper](#install-whisper)
+- [Configure Database](#configure-database)
+- [Apply Database Migrations](#apply-database-migrations)
+- [Run the Application](#run-the-application)
+- [Current Limitations](#current-limitations)
+- [Future Enhancements](#future-enhancements)
+- [Sample Output](#sample-output)
+- [License](#license)
+
+---
+
+# Project Overview
 
 AI Meeting Processor is a local AI-powered Meeting Minutes (MOM) generation system.
 
@@ -57,11 +82,9 @@ The worker continuously watches configured folders for new meeting recordings.
 
 Supported formats:
 
-- mp4
-- mkv
-- mov
-- mp3
-- wav
+- mp4 (as of now)
+
+Every detected file creates a processing job entry in PostgreSQL.
 
 ---
 
@@ -75,11 +98,17 @@ Example:
 ffmpeg -i input.mp4 -vn -acodec pcm_s16le -ar 16000 -ac 1 output.wav
 ```
 
+The extraction status is stored in the database.
+
 ---
 
 ## 3. Transcription
 
 Whisper converts the extracted audio into meeting transcripts.
+
+Generated transcripts are persisted in PostgreSQL.
+
+The transcription status is continuously updated in the database.
 
 ---
 
@@ -94,11 +123,102 @@ Generated outputs:
 - Key discussion points
 - Decisions and risks
 
+The summarization status and generated MOM are stored in PostgreSQL.
+
 ---
 
 ## 5. Persistence
 
 Processed meeting data is stored in PostgreSQL.
+
+Stored data includes:
+
+- Processing status
+- Transcript
+- Summary
+- Action items
+- Error information
+- Processing timestamps
+
+---
+
+# Fault Tolerance & Resume Capability
+
+The application supports resumable processing.
+
+Each processing step updates its status in PostgreSQL.  
+If the service crashes or stops unexpectedly, processing resumes from the last successful stage during the next execution.
+
+Example:
+
+```text
+Video Uploaded
+    ↓
+Audio Extracted Successfully
+    ↓
+Application Crashed
+```
+
+On the next startup:
+
+```text
+Worker detects unfinished job
+    ↓
+Starts directly from Transcription
+```
+
+This prevents reprocessing already completed stages and improves reliability for long-running jobs.
+
+---
+
+# API Endpoints
+
+## Upload Recording
+
+```http
+POST /api/meetings/upload
+```
+
+Uploads a meeting recording for processing.
+
+---
+
+## Get Job Status
+
+```http
+GET /api/meetings/{jobId}/status
+```
+
+Returns the current processing status.
+
+Example statuses:
+
+- Pending
+- AudioExtracted
+- Transcribing
+- Summarizing
+- Completed
+- Failed
+
+---
+
+## Get Transcript
+
+```http
+GET /api/meetings/{jobId}/transcript
+```
+
+Returns the generated transcript for the meeting.
+
+---
+
+## Get Meeting Summary
+
+```http
+GET /api/meetings/{jobId}/summary
+```
+
+Returns the generated MOM summary and action items.
 
 ---
 
@@ -163,17 +283,21 @@ Download:
 
 https://github.com/BtbN/FFmpeg-Builds/releases
 
-Choose: ffmpeg-n7.1-latest-win64-gpl-7.1.zip and download.
+Choose:
+
+```text
+ffmpeg-n7.1-latest-win64-gpl-7.1.zip
+```
 
 Extract to:
 
-```
+```text
 C:\ffmpeg
 ```
 
 Add to PATH:
 
-```
+```text
 C:\ffmpeg\bin
 ```
 
@@ -308,3 +432,5 @@ Action Items:
 ```
 
 ---
+
+
