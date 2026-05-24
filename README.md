@@ -1,4 +1,3 @@
-````markdown
 # AI Meeting Processor (MOM Generation)
 
 ## Table of Contents
@@ -430,7 +429,3 @@ Action Items:
 - Review authentication flow
 - Prepare release checklist
 ```
-
----
-
-
