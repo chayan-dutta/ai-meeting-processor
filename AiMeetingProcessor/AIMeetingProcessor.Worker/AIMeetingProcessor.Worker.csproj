@@ -25,8 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Assets\Archive\" />
-    <Folder Include="Assets\Recordings\" />
+    <Folder Include="Assets\" />
   </ItemGroup>
 
 </Project>
