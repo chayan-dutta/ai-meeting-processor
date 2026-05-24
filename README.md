@@ -311,7 +311,7 @@ ollama --version
 Pull model:
 
 ```bash
-ollama pull qwen2.5:3b
+ollama pull phi3
 ```
 
 Run:
